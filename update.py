@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 SEC = "https://www.sec.gov"
 KEEP_DAYS, NEWS_DAYS, BACKFILL_DAYS, MAX_FILINGS = 30, 7, 6, 9000
 MIN_SALE = 10_000  # sales smaller than this are left out
+VERSION = 2  # raise this when the reading rules change, and the next run rebuilds everything
 OUT = pathlib.Path("site/data")
 OWN_FORMS = ("SCHEDULE 13D", "SCHEDULE 13G", "SCHEDULE 13D/A", "SCHEDULE 13G/A")
 
@@ -33,6 +34,15 @@ TITLES = {  # SEC item names, as they appear in the filing header
     "non-reliance on previously issued": "4.02", "changes in control of registrant": "5.01",
     "departure of directors": "5.02", "amendments to articles": "5.03", "submission of matters to a vote": "5.07",
     "regulation fd disclosure": "7.01", "other events": "8.01"}
+
+
+# Few stocks trade above $1,000 a share. Any other price that high is usually a typo in the filing,
+# such as the total typed in the price box, so the trade is left out.
+PRICEY = {"BRK.A", "BRK-A", "BRKA", "NVR", "SEB", "MELI", "BKNG", "AZO", "FCNCA", "FCNCB", "MKL", "TPL", "WTM", "MTD", "FICO", "GHC", "CABO", "TDG", "GWW", "ASML", "LLY", "BLK", "MU", "SNDK", "GEV", "NFLX", "COST", "EQIX", "ORLY"}
+
+
+def good_price(row):
+    return row["p"] <= 1000 or row["s"] in PRICEY
 
 
 def today():
@@ -140,18 +150,19 @@ def yes(s):
     return s.strip().lower() in ("1", "true")
 
 
-ENTITY = re.compile(r"\b(llc|l\.?p\.?|inc|corp|co|ltd|plc|fund|funds|trust|capital|partners|holdings?|group|management|advisors|ventures|foundation|bank|company|n\.?v\.?|s\.?a\.?|hathaway|investments?|associates)\b", re.I)
+ENTITY = re.compile(r"\b(llc|l\.?p\.?|inc|corp|co|ltd|plc|fund|funds|trust|capital|partners|holdings?|group|management|advisors|ventures|foundation|bank|company|n\.?v\.?|s\.?a\.?|hathaway|investments?|associates|limited|ag|llp|gmbh|l\.l\.c\.)\b", re.I)
 
 
-def nice_name(raw):
-    """SEC writes people as 'FORAN JOSEPH WM'. Turn that into 'Joseph Wm Foran'."""
+def nice_name(raw, flip=True):
+    """SEC writes people as 'FORAN JOSEPH WM'. Turn that into 'Joseph Wm Foran'.
+    Schedules 13D and 13G already use the normal order, so those pass flip=False."""
     s = re.sub(r"\s+", " ", raw.replace(",", " ")).strip()
     def cap(w):
         if re.fullmatch(r"(II|III|IV|LLC|LP|L\.P\.|PLC|NV|SA)", w, re.I):
             return w.upper()
         return "-".join(p[:1].upper() + p[1:].lower() if p.isupper() or p.islower() else p for p in w.split("-"))
     words = s.split(" ")
-    if ENTITY.search(s) or len(words) < 2:
+    if not flip or ENTITY.search(s) or re.search(r"\d", s) or len(words) < 2:
         return " ".join(cap(w) for w in words)
     tail = []
     while len(words) > 2 and re.fullmatch(r"(jr|sr|ii|iii|iv)\.?", words[-1], re.I):
@@ -251,12 +262,23 @@ def read_stake(text, acc, form, tickers):
     sym = tickers.get(int(cik or (subject[1] if subject else 0) or 0))
     if not (pct and who and when and sym):
         return []
-    return [{"i": acc, "s": sym, "n": tidy(tag("issuerName") or sym), "w": nice_name(who), "pct": max(pct), "f": when,
+    return [{"i": acc, "s": sym, "n": tidy(tag("issuerName") or sym), "w": nice_name(who, flip=False), "pct": max(pct), "f": when,
              "new": int(not form.endswith("/A")), "d": int("13D" in form),
              "u": f"{SEC}/Archives/edgar/data/{int(cik or subject[1])}/{acc.replace('-', '')}/{acc}-index.htm"}]
 
 
 # ---------- headlines ----------
+MONEY = re.compile(r"\b(stocks?|shares?|earnings|investors?|ceo|cfo|nasdaq|nyse|quarter(ly)?|revenue|profits?|analysts?|acqui\w+|merger|dividend|price target|insiders?|upgrades?|downgrades?|sec|ipo|billion|million)\b", re.I)
+
+
+def about(title, name):
+    """True if a headline is really about this company. One-word names like Eastern also need a money word."""
+    words = re.sub(r"[^\w\s&.-]", " ", name).split()[:2]
+    if not words or not re.search(r"\b" + r"\s+".join(map(re.escape, words)) + r"\b", title, re.I):
+        return False
+    return len(words) > 1 or bool(MONEY.search(title))
+
+
 def headlines(web, feed, count):
     """Links to news about the busiest stocks, from the free GDELT index. If it is down, old headlines stay."""
     busy = {}
@@ -273,19 +295,21 @@ def headlines(web, feed, count):
         name = re.sub(r'["()]', "", busy[s][0])
         if len(name) < 5:
             continue
-        time.sleep(6)
+        time.sleep(12)
         raw = web.get("https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode(
-            {"query": f'"{name}" sourcelang:english', "mode": "artlist", "format": "json", "maxrecords": 5, "timespan": "3d", "sort": "datedesc"}), tries=1)
+            {"query": f'"{name}" sourcelang:english', "mode": "artlist", "format": "json", "maxrecords": 25, "timespan": "3d", "sort": "datedesc"}), tries=2)
         try:
             found = json.loads(raw)["articles"] if raw and raw.strip() != "{}" else []
         except (ValueError, KeyError):
             bad += 1
             continue
+        kept = 0
         for a in found:
             d, u = str(a.get("seendate", "")), str(a.get("url", ""))
             title = re.sub(r"\s+", " ", html.unescape(str(a.get("title", "")))).strip()
-            if title and u.startswith("https://") and re.match(r"\d{8}T\d{4}", d):
+            if kept < 4 and about(title, name) and u.startswith("https://") and re.match(r"\d{8}T\d{4}", d):
                 fresh.append({"s": s, "t": title[:160], "u": u, "d": str(a.get("domain", "")), "f": f"{d[:4]}-{d[4:6]}-{d[6:8]}T{d[9:11]}:{d[11:13]}"})
+                kept += 1
     return fresh
 
 
@@ -322,6 +346,8 @@ def main():
     stamp = f"?t={int(time.time())}"
     feed = load(web, f"{site}/data/feed.json{stamp}" if site else "")
     state = load(web, f"{site}/data/state.json{stamp}" if site else "") or {}
+    if state.get("version") != VERSION:
+        feed, state = None, {}
     first = feed is None
     feed = {k: (feed or {}).get(k, []) for k in ("trades", "ann", "stakes", "news")}
     seen = dict(state.get("seen", {}))
@@ -342,7 +368,7 @@ def main():
         text = web.get(url, limit=24_000 if form == "8-K" else 3_000_000)
         if not text:
             return acc, form, None
-        return acc, form, (read_form4(text, acc) if form == "4" else read_8k(text, acc, tickers) if form == "8-K"
+        return acc, form, ([t for t in read_form4(text, acc) if good_price(t)] if form == "4" else read_8k(text, acc, tickers) if form == "8-K"
                            else read_stake(text, acc, form, tickers))
     ok = 0
     with cf.ThreadPoolExecutor(6) as pool:
@@ -361,7 +387,7 @@ def main():
     keep = str(today() - dt.timedelta(12))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "feed.json").write_text(json.dumps(feed, separators=(",", ":"), ensure_ascii=False), "utf-8")
-    (OUT / "state.json").write_text(json.dumps({"seen": {a: d for a, d in seen.items() if d >= keep}}, separators=(",", ":")), "utf-8")
+    (OUT / "state.json").write_text(json.dumps({"version": VERSION, "seen": {a: d for a, d in seen.items() if d >= keep}}, separators=(",", ":")), "utf-8")
     print({k: len(v) for k, v in feed.items() if isinstance(v, list)})
 
 

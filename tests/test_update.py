@@ -49,6 +49,18 @@ class T(unittest.TestCase):
         for a, b in (("FORAN JOSEPH WM", "Joseph Wm Foran"), ("BERKSHIRE HATHAWAY INC", "Berkshire Hathaway Inc"), ("Cook Timothy D", "Timothy D Cook")):
             self.assertEqual(u.nice_name(a), b)
 
+    def test_stake_names_and_prices(self):
+        self.assertEqual(u.nice_name("Laurence W. Lytton", flip=False), "Laurence W. Lytton")
+        self.assertEqual(u.nice_name("QM312 Limited"), "Qm312 Limited")
+        self.assertFalse(u.good_price({"s": "SBLK", "p": 56340}))
+        self.assertTrue(u.good_price({"s": "NVR", "p": 7400}))
+
+    def test_headlines_match_the_company(self):
+        self.assertTrue(u.about("Delta Air Lines raises outlook", "Delta Air Lines"))
+        self.assertFalse(u.about("Strong storm nears Eastern Connecticut", "Eastern"))
+        self.assertFalse(u.about("How many people Tesla employs in Texas", "Eastern"))
+        self.assertTrue(u.about("Atlassian shares fall after earnings", "Atlassian"))
+
     def test_8k(self):
         r, = u.read_8k(HEAD, "0001-26-1", {1520006: "MTDR"})
         self.assertEqual((r["s"], r["k"]), ("MTDR", ["5.02"]))
