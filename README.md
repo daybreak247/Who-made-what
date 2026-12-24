@@ -26,7 +26,7 @@ It leaves out politicians, whose reports have limits on commercial use.
 
 ## Good to know
 
-- It only shows companies worth about $50 million or more. Change `MIN_CAP` in `update.py` to adjust that. Size is estimated from share counts and prices in filings, and companies of unknown size are left out.
+- It only shows companies worth about $100 million or more. Change `MIN_CAP` in `update.py` to adjust that. Size is estimated from share counts and prices in filings, and companies of unknown size are left out.
 - It keeps 30 days of trades, 14 days of announcements and 7 days of headlines. It starts with about a week and fills up over time.
 - If the SEC can't be reached, the app keeps the last good data.
 - GitHub pauses scheduled runs in a public repository after 60 days with no activity. Turn them back on under Actions.

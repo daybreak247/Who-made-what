@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 SEC = "https://www.sec.gov"
 KEEP_DAYS, NEWS_DAYS, BACKFILL_DAYS, MAX_FILINGS = 30, 7, 6, 9000
-MIN_CAP = 50_000_000  # companies worth less than this are left out
+MIN_CAP = 100_000_000  # companies worth less than this are left out
 MIN_SALE = 10_000  # sales smaller than this are left out
 VERSION = 2  # raise this when the reading rules change, and the next run rebuilds everything
 OUT = pathlib.Path("site/data")
