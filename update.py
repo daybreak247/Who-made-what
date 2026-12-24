@@ -291,16 +291,19 @@ def headlines(web, feed, count):
     order = sorted(busy, key=lambda s: (-len(busy[s][1]), -busy[s][2]))[:count]
     fresh, bad = [], 0
     for s in order:
-        if bad >= 3:
+        if bad >= 2:
             break
         name = re.sub(r'["()]', "", busy[s][0])
         if len(name) < 5:
             continue
         time.sleep(12)
         raw = web.get("https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode(
-            {"query": f'"{name}" sourcelang:english', "mode": "artlist", "format": "json", "maxrecords": 25, "timespan": "3d", "sort": "datedesc"}), tries=2)
+            {"query": f'"{name}" sourcelang:english', "mode": "artlist", "format": "json", "maxrecords": 25, "timespan": "3d", "sort": "datedesc"}), tries=1)
+        if raw is None:
+            bad += 1
+            continue
         try:
-            found = json.loads(raw)["articles"] if raw and raw.strip() != "{}" else []
+            found = json.loads(raw)["articles"] if raw.strip() not in ("", "{}") else []
         except (ValueError, KeyError):
             bad += 1
             continue
