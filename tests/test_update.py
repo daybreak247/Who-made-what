@@ -61,6 +61,16 @@ class T(unittest.TestCase):
         self.assertFalse(u.about("How many people Tesla employs in Texas", "Eastern"))
         self.assertTrue(u.about("Atlassian shares fall after earnings", "Atlassian"))
 
+    def test_company_size(self):
+        row = lambda s, p, h, k="t": {"s": s, "p": p, "h": h, "q": 10, "f": "2026-12-20"}
+        feed = {"trades": [row("BIG", 20, 100), row("TINY", 2, 100), row("BRK.B", 500, 1), row("NEWCO", 10, 9_000_000), row("MYST", 10, 5)],
+                "ann": [{"s": "FLOAT"}, {"s": "SMALL"}], "stakes": [{"s": "TINY"}], "news": [{"s": "TINY"}, {"s": "BIG"}]}
+        ciks = {"BIG": 1, "TINY": 2, "BRK-B": 3, "FLOAT": 4, "SMALL": 5}
+        u.big_enough(feed, u.sizes(feed, ciks, {1: 5e6, 2: 5e6}, {3: 2e9}, {2: 9e9, 4: 6e7, 5: 4e7}))
+        self.assertEqual({r["s"] for r in feed["trades"]}, {"BIG", "BRK.B", "NEWCO"})
+        self.assertEqual([[r["s"] for r in feed[k]] for k in ("ann", "stakes", "news")], [["FLOAT"], [], ["BIG"]])
+        self.assertEqual(feed["caps"]["BIG"], 100_000_000)
+
     def test_8k(self):
         r, = u.read_8k(HEAD, "0001-26-1", {1520006: "MTDR"})
         self.assertEqual((r["s"], r["k"]), ("MTDR", ["5.02"]))

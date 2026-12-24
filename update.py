@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 SEC = "https://www.sec.gov"
 KEEP_DAYS, NEWS_DAYS, BACKFILL_DAYS, MAX_FILINGS = 30, 7, 6, 9000
+MIN_CAP = 50_000_000  # companies worth less than this are left out
 MIN_SALE = 10_000  # sales smaller than this are left out
 VERSION = 2  # raise this when the reading rules change, and the next run rebuilds everything
 OUT = pathlib.Path("site/data")
@@ -313,6 +314,55 @@ def headlines(web, feed, count):
     return fresh
 
 
+# ---------- company size ----------
+def quarters(n):
+    y, q = today().year, (today().month - 1) // 3 + 1
+    for _ in range(n):
+        yield f"CY{y}Q{q}"
+        y, q = (y - 1, 4) if q == 1 else (y, q - 1)
+
+
+def frames(web, path, n, instant=True):
+    """The newest value each company reported for one item: {cik: value}."""
+    best = {}
+    for quarter in quarters(n):
+        raw = web.get(f"https://data.sec.gov/api/xbrl/frames/{path}/{quarter}{'I' if instant else ''}.json", tries=2)
+        for d in (json.loads(raw).get("data", []) if raw else []):
+            if d.get("val", 0) > 0 and str(d["end"]) > best.get(d["cik"], ("",))[0]:
+                best[d["cik"]] = (str(d["end"]), float(d["val"]))
+    return {k: v[1] for k, v in best.items()}
+
+
+def sizes(feed, ciks, shares, average, public):
+    """Estimates what each company is worth: {symbol: (dollars, came from a recent price)}.
+    Shares times the newest price in a filing if there is one, or else the public value in its last annual report.
+    An insider's own shares also set a minimum, which helps with new or foreign companies."""
+    price, held = {}, {}
+    for t in sorted(feed["trades"], key=lambda t: t["f"]):
+        price[t["s"]] = t["p"]
+        held[t["s"]] = max(held.get(t["s"], 0), t["h"] * t["p"], t["q"] * t["p"])
+    out = {}
+    for s in {r["s"] for k in ("trades", "ann", "stakes") for r in feed[k]}:
+        cik = ciks.get(s.replace(".", "-"))
+        count = shares.get(cik) or average.get(cik)
+        if count and s in price:
+            out[s] = (max(count * price[s], held[s]), 1)
+        elif cik in public:
+            out[s] = (max(public[cik], held.get(s, 0)), 0)
+        elif s in held:
+            out[s] = (held[s], 0)
+    return out
+
+
+def big_enough(feed, size):
+    """Drops companies under the minimum, and those whose size can't be worked out."""
+    keep = {s for s, (v, _) in size.items() if v >= MIN_CAP}
+    for k in ("trades", "ann", "stakes", "news"):
+        feed[k] = [r for r in feed[k] if r["s"] in keep]
+    feed["caps"] = {s: round(size[s][0]) for s in sorted(keep) if size[s][1]}
+    return feed
+
+
 # ---------- putting it together ----------
 def load(web, url):
     """The last run's data. A missing file means this is the first run; any other error stops the update."""
@@ -355,9 +405,10 @@ def main():
     raw = web.get(f"{SEC}/files/company_tickers.json")
     if not raw:
         sys.exit("The SEC could not be reached, so nothing was changed.")
-    tickers = {}
+    tickers, ciks = {}, {}
     for c in json.loads(raw).values():
         tickers.setdefault(int(c["cik_str"]), c["ticker"].upper())
+        ciks[c["ticker"].upper().replace(".", "-")] = int(c["cik_str"])
 
     new = find(web, seen, BACKFILL_DAYS if first else 3)
     todo = sorted(new.items(), reverse=True)[:MAX_FILINGS]
@@ -380,6 +431,18 @@ def main():
             feed["trades" if form == "4" else "ann" if form == "8-K" else "stakes"] += rows
     if todo and ok < len(todo) / 2:
         sys.exit("Most filings could not be read, so nothing was changed.")
+    shares = frames(web, "dei/EntityCommonStockSharesOutstanding/shares", 5)
+    average = frames(web, "us-gaap/WeightedAverageNumberOfSharesOutstandingBasic/shares", 4, instant=False)
+    public = frames(web, "dei/EntityPublicFloat/USD", 8)
+    print("company sizes:", len(shares), len(average), len(public))
+    if len(shares) > 1000 and len(public) > 1000:
+        before = len({r["s"] for r in feed["trades"] + feed["ann"] + feed["stakes"]})
+        size = sizes(feed, ciks, shares, average, public)
+        big_enough(feed, size)
+        after = len({r["s"] for r in feed["trades"] + feed["ann"] + feed["stakes"]})
+        print(f"kept {after} of {before} companies; size unknown for {before - len(size)}")
+    else:
+        print("company sizes were not available, so small companies may show until the next update")
     if os.environ.get("NEWS", "on") != "off":
         feed["news"] += headlines(web, feed, 15)
     trim(feed)
