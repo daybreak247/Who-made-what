@@ -19,9 +19,10 @@ It passes its tests with sample filings, but it has not yet run against the live
 - Form 4: trades by directors, executives and owners of 10% or more
 - Form 8-K: company announcements, shown in plain words
 - Schedules 13D and 13G: owners above 5%
+- TradingView: free price charts (1 day to 3 years). Keep their name and link on the charts
 - GDELT: headline links for the 15 busiest stocks
 
-It leaves out politicians, whose reports have limits on commercial use, and live stock prices, which need a paid license.
+It leaves out politicians, whose reports have limits on commercial use.
 
 ## Good to know
 
