@@ -1,0 +1,39 @@
+name: Update the app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 11-23 * * 1-5' # hourly on weekdays, UTC
+    - cron: '17 1,3 * * 2-6'   # late filings
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/test_update.py
+      - id: pages
+        uses: actions/configure-pages@v5
+      - run: python update.py
+        env:
+          SEC_CONTACT: ${{ secrets.SEC_CONTACT }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
