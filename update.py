@@ -227,10 +227,18 @@ def read_form4(text, acc):
     return out
 
 
+SHORT = re.compile(r"\b(AIR|OIL|GAS|SEA|SUN|ONE|BIG|NEW|THE|AND|FOR|RED|KEY|TOP|ICE|CAR|PET|LAB|LAW|WAY|BOX|FOX|OF|IN)\b")
+
+
 def tidy(name):
     name = re.sub(r"\s*/[A-Z]{2,3}/?\s*$", "", name.strip())
     name = re.sub(r",?\s+(inc|corp|corporation|co|company|ltd|limited|plc|n\.?v|s\.?a)\.?$", "", name, flags=re.I)
-    return " ".join(w.capitalize() if w.isupper() and len(w) > 3 else w for w in name.split()) or name
+    return lower_short(" ".join(w.capitalize() if w.isupper() and len(w) > 3 else w for w in name.split()) or name)
+
+
+def lower_short(name):
+    """Fixes short words left in capitals: Delta AIR Lines becomes Delta Air Lines."""
+    return SHORT.sub(lambda m: m[0].capitalize(), name) if " " in name else name
 
 
 def read_8k(text, acc, tickers):
@@ -384,7 +392,10 @@ def trim(feed):
         rows, seen = [], set()
         for r in sorted(feed[k], key=lambda r: r["f"], reverse=True):
             key = (r["u"],) if k == "news" else (r["i"], r.get("b"))
-            if r["f"][:10] >= cut and key not in seen:
+            late = k == "trades" and r["t"] < str(today() - dt.timedelta(60))  # old trades that were reported late
+            if "n" in r:
+                r["n"] = lower_short(r["n"])
+            if r["f"][:10] >= cut and not late and key not in seen:
                 seen.add(key)
                 rows.append(r)
         feed[k] = rows

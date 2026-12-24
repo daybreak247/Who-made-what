@@ -45,6 +45,10 @@ class T(unittest.TestCase):
         self.assertEqual(u.read_form4(form4(line("P", 10, 5, 100), sym="NONE"), "a"), [])
         self.assertEqual(u.read_form4("<ownershipDocument><bad></ownershipDocument>", "a"), [])
 
+    def test_company_names(self):
+        self.assertEqual(u.tidy("DELTA AIR LINES, INC."), "Delta Air Lines")
+        self.assertEqual(u.tidy("GE Vernova Inc."), "GE Vernova")
+
     def test_names(self):
         for a, b in (("FORAN JOSEPH WM", "Joseph Wm Foran"), ("BERKSHIRE HATHAWAY INC", "Berkshire Hathaway Inc"), ("Cook Timothy D", "Timothy D Cook")):
             self.assertEqual(u.nice_name(a), b)
